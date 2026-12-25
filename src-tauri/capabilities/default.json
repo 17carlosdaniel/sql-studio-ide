@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "Janela SQL Studio sem acesso nativo ao sistema de arquivos ou shell",
+  "windows": ["main"],
+  "permissions": ["core:default"]
+}

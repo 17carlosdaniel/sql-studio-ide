@@ -1,0 +1,60 @@
+{
+  "connections": {
+    "postgres-training": {
+      "name": "PostgreSQL de treinamento",
+      "engine": "postgresql",
+      "options": {
+        "host": "db.example.com",
+        "port": 5432,
+        "user": "training",
+        "password": "CONFIGURE_LOCALMENTE",
+        "database": "training",
+        "ssl": {
+          "rejectUnauthorized": true
+        }
+      }
+    },
+    "mysql-training": {
+      "engine": "mysql",
+      "options": {
+        "host": "db.example.com",
+        "user": "training",
+        "password": "CONFIGURE_LOCALMENTE",
+        "database": "training",
+        "ssl": {
+          "rejectUnauthorized": true
+        }
+      }
+    },
+    "mariadb-training": {
+      "engine": "mariadb",
+      "options": {
+        "host": "db.example.com",
+        "user": "training",
+        "password": "CONFIGURE_LOCALMENTE",
+        "database": "training",
+        "ssl": {
+          "rejectUnauthorized": true
+        }
+      }
+    },
+    "sqlserver-training": {
+      "engine": "sqlserver",
+      "options": {
+        "server": "db.example.com",
+        "user": "training",
+        "password": "CONFIGURE_LOCALMENTE",
+        "database": "training",
+        "options": {
+          "encrypt": true,
+          "trustServerCertificate": false
+        }
+      }
+    }
+  },
+  "ai": {
+    "url": "http://127.0.0.1:11434/v1/chat/completions",
+    "model": "CONFIGURE_MODELO",
+    "apiKey": ""
+  }
+}

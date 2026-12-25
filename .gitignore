@@ -1,0 +1,17 @@
+node_modules/
+bridge-data/
+server/config.local.json
+src-tauri/target/
+src-tauri/gen/
+dist/
+test-results/
+playwright-report/
+*.log
+artifacts/
+release/
+*.exe
+*.vir
+*.sqlite
+.env
+.env.*
+.claude/
