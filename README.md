@@ -87,4 +87,4 @@ Todos os dados permanecem no navegador (IndexedDB e localStorage). Nenhum dado �
 
 ## Licença
 
-Nenhuma licença foi definida ainda. O código está publicado para consulta e estudo.
+Distribuído sob a [licença MIT](LICENSE).
