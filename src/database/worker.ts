@@ -1,6 +1,12 @@
 import { PGlite } from "@electric-sql/pglite";
 import { seeds, practiceSQL } from "./seeds";
-import { catalogSQL, objectsSQL, relationSQL, quote } from "./catalog";
+import {
+  catalogSQL,
+  functionsSQL,
+  objectsSQL,
+  relationSQL,
+  quote,
+} from "./catalog";
 import { applySheetChanges } from "../sheet-sql";
 let db: PGlite;
 let release: (() => void) | undefined;
@@ -82,6 +88,8 @@ async function dispatch(action: string, data: any) {
       return db.query(data.sql, data.params, { rowMode: "array" });
     case "catalog":
       return (await db.query(catalogSQL)).rows;
+    case "functions":
+      return (await db.query(functionsSQL)).rows;
     case "relations":
       return (await db.query(relationSQL)).rows;
     case "import": {
@@ -145,7 +153,13 @@ self.onmessage = ({ data: { seq, action, data } }) => {
     } catch (e: any) {
       self.postMessage({
         seq,
-        error: { message: e.message, code: e.code, position: e.position },
+        error: {
+          message: e.message,
+          code: e.code,
+          position: e.position,
+          detail: e.detail,
+          hint: e.hint,
+        },
       });
     }
   });

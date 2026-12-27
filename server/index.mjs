@@ -5,6 +5,18 @@ import { resolve, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { connect } from "./connectors.mjs";
 import { sqliteWorkerConnection } from "./sqlite-client.mjs";
+const redact = (s) =>
+  s?.replace(/(password|pwd)\s*=\s*[^;\s]+/gi, "$1=[redigido]");
+/** Binary cells become hexadecimal text instead of a list of bytes. */
+const readable = (results) =>
+  results.map((r) => ({
+    ...r,
+    rows: r.rows.map((row) =>
+      row.map((v) =>
+        v instanceof Uint8Array ? "0x" + Buffer.from(v).toString("hex") : v,
+      ),
+    ),
+  }));
 const json = (v) =>
   JSON.stringify(v, (_k, value) =>
     typeof value === "bigint" ? String(value) : value,
@@ -36,9 +48,25 @@ export async function startBridge({
   await mkdir(root, { recursive: true });
   const connections = new Map();
   let queue = Promise.resolve();
-  const sqlite = sqliteWorkerConnection(join(root, "training.sqlite"));
-  connections.set("sqlite-local", sqlite);
+  const openSqlite = () =>
+    sqliteWorkerConnection(join(root, "training.sqlite"));
+  connections.set("sqlite-local", openSqlite());
   const profiles = config.connections ?? {};
+  function known(id) {
+    if (id !== "sqlite-local" && !Object.hasOwn(profiles, id))
+      throw Error("Perfil desconhecido.");
+    return id;
+  }
+  /** Reuses the open connection and replaces one that was dropped. */
+  async function clientFor(id) {
+    const current = connections.get(known(id));
+    if (current && !current.closed) return current;
+    connections.delete(id);
+    const client =
+      id === "sqlite-local" ? openSqlite() : await connect(profiles[id]);
+    connections.set(id, client);
+    return client;
+  }
   const handle = async (req, res) => {
     const origin = req.headers.origin;
     if (origin && !origins.includes(origin)) {
@@ -96,18 +124,28 @@ export async function startBridge({
           throw Error("SQL inválido.");
         if (!Array.isArray(data.params ?? []))
           throw Error("Parâmetros inválidos.");
-        const id = data.profile;
-        if (id !== "sqlite-local" && !Object.hasOwn(profiles, id))
-          throw Error("Perfil desconhecido.");
-        if (!connections.has(id))
-          connections.set(id, await connect(profiles[id]));
-        const client = connections.get(id),
-          start = performance.now();
+        const client = await clientFor(data.profile),
+          start = performance.now(),
+          results = readable(await client.execute(data.sql, data.params)),
+          ms = performance.now() - start;
         send(200, {
           engine: client.engine,
-          results: await client.execute(data.sql, data.params),
-          ms: performance.now() - start,
+          results,
+          ms,
+          transaction: await client.transaction(),
         });
+        return;
+      }
+      if (path === "/state" && req.method === "POST") {
+        const data = JSON.parse((await body(req)).toString());
+        const client = await clientFor(data.profile);
+        send(200, { transaction: await client.transaction() });
+        return;
+      }
+      if (path === "/cancel" && req.method === "POST") {
+        const data = JSON.parse((await body(req)).toString());
+        await connections.get(known(data.profile))?.cancel();
+        send(200, { requested: true });
         return;
       }
       if (path === "/ai" && req.method === "POST") {
@@ -209,15 +247,22 @@ export async function startBridge({
       send(404, { error: "Rota desconhecida." });
     } catch (e) {
       send(400, {
-        error:
-          e.message?.replace(
-            /(password|pwd)\s*=\s*[^;\s]+/gi,
-            "$1=[redigido]",
-          ) ?? "Falha no serviço",
+        error: redact(e.message) || e.code || "Falha no serviço",
+        code: typeof e.code === "string" ? e.code : undefined,
+        position: e.position,
+        detail: redact(e.detail),
+        hint: redact(e.hint),
       });
     }
   };
   const server = http.createServer((req, res) => {
+    // Requests run one at a time. A cancel must not wait for its own query.
+    if (new URL(req.url, "http://localhost").pathname === "/cancel") {
+      void handle(req, res).catch(() => {
+        if (!res.writableEnded) res.writeHead(500).end();
+      });
+      return;
+    }
     queue = queue
       .then(() => handle(req, res))
       .catch(() => {

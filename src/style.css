@@ -1462,3 +1462,223 @@ main[data-theme="profissional"] {
     flex-wrap: wrap;
   }
 }
+
+.context-menu {
+  position: fixed;
+  z-index: 120;
+  min-width: 220px;
+  max-height: 90vh;
+  overflow: auto;
+  padding: 5px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  box-shadow: 0 12px 35px #0004;
+}
+.context-menu strong {
+  display: block;
+  max-width: 260px;
+  overflow: hidden;
+  padding: 5px 10px 7px;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.context-menu [role="group"] {
+  display: grid;
+  padding: 4px 0;
+  border-top: 1px solid var(--line);
+}
+.context-menu button {
+  justify-content: flex-start;
+  width: 100%;
+  padding: 6px 10px;
+  font-size: 13px;
+}
+.context-menu .danger {
+  color: var(--danger);
+}
+.tree-objects {
+  margin: 0 0 4px 12px;
+}
+.tree-objects summary {
+  min-height: 26px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.tree-objects ul {
+  list-style: none;
+  margin: 0 0 6px 8px;
+  padding: 0 0 0 12px;
+  border-left: 1px solid var(--line);
+  font-size: 12px;
+}
+.tree-objects li {
+  overflow: hidden;
+  padding: 3px 4px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.tree-objects li button {
+  max-width: 100%;
+  padding: 0;
+  overflow: hidden;
+  font-size: 12px;
+}
+.docs {
+  display: flex;
+  flex-direction: column;
+  flex-shrink: 0;
+  width: 340px;
+  max-width: 45vw;
+  padding: 15px 0 0;
+  background: var(--panel);
+  border-left: 1px solid var(--line);
+}
+.docs > .eyebrow {
+  padding: 0 8px 0 16px;
+}
+.docs > input {
+  margin: 10px 16px;
+}
+.docs-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 0 16px 20px;
+  font-size: 13px;
+  line-height: 1.55;
+  scrollbar-width: thin;
+  scrollbar-color: var(--line) transparent;
+}
+.docs h3 {
+  margin: 10px 0 6px;
+  font-size: 17px;
+}
+.docs h4,
+.diagnosis h4,
+.keys h3 {
+  margin: 16px 0 4px;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 600;
+}
+.docs p {
+  margin: 4px 0 8px;
+}
+.docs ul,
+.diagnosis ul {
+  margin: 4px 0;
+  padding-left: 18px;
+}
+.docs pre {
+  margin: 4px 0 6px;
+  padding: 9px 11px;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  font:
+    12px/1.5 Consolas,
+    monospace;
+}
+.docs-item {
+  justify-content: flex-start;
+  width: 100%;
+  padding: 5px 8px;
+  text-align: left;
+}
+.docs-back {
+  margin-left: -9px;
+  font-size: 12px;
+  color: var(--accent);
+}
+.docs a,
+.diagnosis a {
+  color: var(--accent);
+}
+.docs-output {
+  margin: 10px 0;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+}
+.docs-output > small {
+  display: block;
+  padding: 6px 10px;
+}
+.docs-output .gridscroll {
+  max-height: 220px;
+}
+.diagnosis {
+  overflow: auto;
+}
+.diagnosis .error {
+  max-height: none;
+  margin: 0;
+}
+.diagnosis-body {
+  max-width: 980px;
+  padding: 0 16px 14px;
+  font-size: 13px;
+  line-height: 1.5;
+}
+.diagnosis h3 {
+  margin: 0 0 4px;
+  font-size: 15px;
+}
+.diagnosis p {
+  margin: 4px 0;
+}
+.diagnosis-columns {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: 0 28px;
+}
+.diagnosis-columns h4 {
+  margin-top: 8px;
+}
+.diagnosis .inline {
+  gap: 14px;
+  margin-top: 8px;
+}
+.diagnosis .inline button {
+  border: 1px solid var(--line);
+}
+.keys dl,
+.properties {
+  margin: 0;
+}
+.keys dl > div,
+.properties > div {
+  display: flex;
+  align-items: baseline;
+  gap: 16px;
+  padding: 5px 0;
+  border-bottom: 1px solid var(--line);
+}
+.keys dt,
+.properties dt {
+  flex: 0 0 190px;
+  color: var(--muted);
+}
+.keys dd,
+.properties dd {
+  margin: 0;
+}
+.bridge {
+  color: var(--key);
+  font-size: 11px;
+}
+@media (max-width: 850px) {
+  .docs {
+    position: fixed;
+    inset: 0 0 0 auto;
+    z-index: 40;
+    width: min(340px, 92vw);
+    max-width: none;
+  }
+}

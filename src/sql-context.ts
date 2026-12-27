@@ -172,3 +172,43 @@ export async function contextColumns(
   entries.set(completed, result);
   return result;
 }
+
+/** Innermost unfinished function call before the cursor. */
+export function enclosingCall(before: string) {
+  const text = before
+    .replace(/--[^\n]*/g, (s) => " ".repeat(s.length))
+    .replace(/'(?:[^']|'')*'/g, (s) => " ".repeat(s.length));
+  let depth = 0,
+    argument = 0;
+  for (let i = text.length - 1; i >= 0; i--) {
+    const c = text[i];
+    if (c === ";") return;
+    if (c === ")" || c === "]") depth++;
+    else if (c === "[") depth--;
+    else if (c === "," && depth === 0) argument++;
+    else if (c === "(") {
+      if (depth > 0) {
+        depth--;
+        continue;
+      }
+      const name = text.slice(0, i).match(/([\p{L}_][\p{L}\p{N}_$]*)$/u)?.[1];
+      return name ? { name: name.toLowerCase(), argument } : undefined;
+    }
+  }
+}
+/** Splits "a integer, b numeric(10,2)" at top-level commas. */
+export function splitArguments(args: string) {
+  const list: string[] = [];
+  let depth = 0,
+    start = 0;
+  for (let i = 0; i < args.length; i++) {
+    if (args[i] === "(") depth++;
+    else if (args[i] === ")") depth--;
+    else if (args[i] === "," && !depth) {
+      list.push(args.slice(start, i).trim());
+      start = i + 1;
+    }
+  }
+  const last = args.slice(start).trim();
+  return last ? [...list, last] : list;
+}

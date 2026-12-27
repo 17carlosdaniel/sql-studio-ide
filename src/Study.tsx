@@ -1,5 +1,7 @@
 import { saveLocal } from "./storage";
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { advise, type Advice } from "./sql-advice";
+import { challenges } from "./challenges";
 import { lessons, types } from "./lessons";
 import { DatabaseAdapter } from "./database/adapter";
 import { Results } from "./Results";
@@ -27,6 +29,45 @@ export function Study({
     [ms, M] = useState(0),
     [busy, W] = useState(false),
     [done, D] = useState(() => read<string[]>(prefix + "lessons", []));
+  const [advice, A] = useState<Advice[] | null>(null);
+  useEffect(() => {
+    if (level !== "Assistente") return;
+    let current = true;
+    void import("./statements")
+      .then(({ statements }) => statements(sql))
+      .then((ast) => current && A(advise(ast)))
+      .catch(() => current && A(null));
+    return () => {
+      current = false;
+    };
+  }, [level, sql]);
+  const upper = sql.toUpperCase(),
+    // The most specific clause of the script chooses the exercises.
+    clause = [
+      "OVER",
+      "RECURSIVE",
+      "WITH",
+      "HAVING",
+      "EXISTS",
+      "UNION",
+      "CASE",
+      "GROUP BY",
+      "JOIN",
+      "INSERT",
+      "UPDATE",
+      "DELETE",
+      "CREATE",
+      "DISTINCT",
+      "WHERE",
+      "ORDER BY",
+    ].find((c) => new RegExp("\\b" + c + "\\b").test(upper)),
+    related = clause
+      ? challenges
+          .filter((c) =>
+            new RegExp("\\b" + clause + "\\b", "i").test(c.answer),
+          )
+          .slice(0, 4)
+      : [];
   async function test() {
     W(true);
     E("");
@@ -163,19 +204,43 @@ export function Study({
         <>
           <h3>Orientação local</h3>
           <p>
-            {error ||
-              (/SELECT\s+\*/i.test(sql)
-                ? "Experimente listar só as colunas necessárias."
-                : "Compare o plano da consulta antes e depois de alterar os filtros.")}
+            Análise do script aberto por regras fixas, sem inteligência
+            artificial e sem executar o código.
           </p>
+          {error && <p role="alert">{error}</p>}
+          {advice === null ? (
+            <p>Corrija a sintaxe do script para receber sugestões.</p>
+          ) : (
+            !advice.length && (
+              <p>Nenhum dos problemas comuns verificados aparece no script.</p>
+            )
+          )}
+          {advice?.map((a) => (
+            <p key={a.title}>
+              <b>{a.title}</b> · {a.text}
+            </p>
+          ))}
+          <h3>Conteúdo relacionado</h3>
           {lessons
-            .filter((l) => sql.toUpperCase().includes(l.title.toUpperCase()))
+            .filter((l) => upper.includes(l.title.toUpperCase()))
             .slice(0, 5)
             .map((l) => (
               <p key={l.title}>
                 <b>{l.title}</b> · {l.why} {l.tip}
               </p>
             ))}
+          {related.length > 0 && (
+            <>
+              <h3>Exercícios recomendados</h3>
+              <ul>
+                {related.map((c) => (
+                  <li key={c.title}>
+                    {c.title} · {c.level}
+                  </li>
+                ))}
+              </ul>
+            </>
+          )}
           <button onClick={practice}>Praticar com dados isolados</button>
         </>
       ) : (

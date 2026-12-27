@@ -42,6 +42,33 @@ INSERT INTO categorias VALUES(1,'Ficção'),(2,'Poesia');UPDATE livros SET categ
 seeds.Hospital += `CREATE TABLE pacientes(id int PRIMARY KEY,nome text);CREATE TABLE consultas(id int PRIMARY KEY, paciente_id int REFERENCES pacientes,medico_id int REFERENCES medicos,agenda timestamp);CREATE TABLE exames(id int PRIMARY KEY,consulta_id int REFERENCES consultas,nome text);
 INSERT INTO especialidades VALUES(2,'Cardiologia');INSERT INTO medicos VALUES(2,'Exemplo B',2);INSERT INTO pacientes VALUES(1,'Paciente A'),(2,'Paciente B');INSERT INTO consultas VALUES(1,1,1,'2025-05-10 10:00'),(2,2,2,'2025-05-11 14:00');INSERT INTO exames VALUES(1,1,'Hemograma'),(2,2,'Eletrocardiograma');`;
 
+seeds.Escola += `
+INSERT INTO turmas VALUES (2,'Turma B'),(3,'Turma C');
+INSERT INTO professores VALUES (3,'Davi'),(4,'Elis');
+INSERT INTO disciplinas VALUES (3,'Matemática',3),(4,'Química',4),(5,'Artes',NULL);
+INSERT INTO alunos SELECT n+2,(ARRAY['Ana','Beto','Caio','Dora','Enzo','Flora','Gil','Hugo','Iara','João','Kátia','Leo','Mel','Nina','Otto','Pia','Rui','Tess'])[n],1+n%3 FROM generate_series(1,18) g(n);
+INSERT INTO matriculas SELECT 3+row_number() OVER (ORDER BY a.id,d.id),a.id,d.id FROM alunos a JOIN disciplinas d ON d.id<=4 AND (a.id+d.id)%3<>0 WHERE a.id>2;
+INSERT INTO notas SELECT m.id,m.id,CASE WHEN m.id%9=0 THEN NULL ELSE 4+(m.id*37%61)/10.0 END FROM matriculas m WHERE m.id>3;
+INSERT INTO frequencias SELECT m.id,DATE '2025-03-11'+n,(m.id*7+n*3)%5<>0 FROM matriculas m CROSS JOIN generate_series(0,4) g(n);`;
+seeds.Empresa += `
+INSERT INTO departamentos VALUES (3,'Finanças'),(4,'Atendimento'),(5,'Pesquisa');
+INSERT INTO cargos VALUES (3,'Coordenação'),(4,'Estágio');
+INSERT INTO funcionarios SELECT n+2,(ARRAY['Bento','Clara','Dalva','Eva','Fábio','Gael','Helena','Ivo','Júlia','Kauã','Lara','Murilo','Nair','Olga','Paulo','Rita','Saulo','Téo'])[n],CASE WHEN n%9=0 THEN NULL ELSE 1+n%4 END,1+n%4 FROM generate_series(1,18) g(n);
+INSERT INTO projetos VALUES (3,'Orçamento',3),(4,'Central de ajuda',4),(5,'Aplicativo',2),(6,'Marca',1);
+INSERT INTO salarios SELECT f.id,DATE '2025-01-01'+a*365,(2200+f.id*310+f.cargo_id*450)*(1+a*0.08) FROM funcionarios f CROSS JOIN generate_series(0,1) g(a) WHERE f.id>2;`;
+seeds.Biblioteca += `
+INSERT INTO categorias VALUES (3,'História'),(4,'Ciência');
+INSERT INTO autores VALUES (3,'M. Prado'),(4,'R. Lago'),(5,'T. Campos');
+INSERT INTO livros SELECT n+2,(ARRAY['Maré alta','O farol','Pedra e sal','Jardim norte','Atlas breve','Noite clara','Sete pontes','Cartas do sul','A ilha','Vento leste','Raízes','Linha do tempo','Orvalho','O arquivo','Constelações','Terra fria'])[n],1+n%5,1+n%4 FROM generate_series(1,16) g(n);
+INSERT INTO usuarios VALUES (3,'Rafa'),(4,'Duda'),(5,'Zeca'),(6,'Mila'),(7,'Yara');
+INSERT INTO emprestimos SELECT n+2,1+n*5%18,1+n%6,DATE '2025-03-12'+n*3 FROM generate_series(1,28) g(n);
+INSERT INTO devolucoes SELECT id,inicio+5+id%14 FROM emprestimos WHERE id>2 AND id%4<>0;`;
+seeds.Hospital += `
+INSERT INTO especialidades VALUES (3,'Pediatria'),(4,'Ortopedia');
+INSERT INTO medicos VALUES (3,'Exemplo C',3),(4,'Exemplo D',4),(5,'Exemplo E',1);
+INSERT INTO pacientes SELECT n,'Paciente '||chr(64+n) FROM generate_series(3,15) g(n);
+INSERT INTO consultas SELECT n+2,1+n*4%15,1+n%5,TIMESTAMP '2025-05-12 08:00'+n*INTERVAL '5 hours' FROM generate_series(1,30) g(n);
+INSERT INTO exames SELECT row_number() OVER (ORDER BY id)+2,id,(ARRAY['Hemograma','Raio X','Ultrassom','Glicemia'])[1+id%4] FROM consultas WHERE id>2 AND id%3<>0;`;
 seeds["Vendas em escala"] = `
 CREATE TABLE clientes(id integer PRIMARY KEY,nome text NOT NULL,cidade text);
 CREATE TABLE categorias(id integer PRIMARY KEY,nome text NOT NULL);

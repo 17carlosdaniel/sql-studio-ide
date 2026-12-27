@@ -13,6 +13,8 @@ export const defaults = {
   type: "#69d8d3",
   operator: "#d0d2d8",
   identifier: "#b9dfff",
+  table: "#7cc7ff",
+  column: "#d6e4f5",
   run: "Enter",
   save: "s",
   format: "f",
@@ -75,6 +77,8 @@ export function Settings({
               "type",
               "operator",
               "identifier",
+              "table",
+              "column",
             ] as const
           ).map((k, i) => (
             <label key={k}>
@@ -88,6 +92,8 @@ export function Settings({
                   "Tipo",
                   "Operador",
                   "Identificador",
+                  "Tabela",
+                  "Coluna",
                 ][i]
               }
               <input

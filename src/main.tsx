@@ -1,4 +1,31 @@
 import { saveLocal, removeLocal, flushStorage } from "./storage";
+import { About, Properties, Shortcuts } from "./Help";
+import type { Failure } from "./ErrorPanel";
+import { TableMenu, type MenuItem } from "./explorer/TableMenu";
+import { TableObjects } from "./explorer/TableObjects";
+import {
+  dropStatement,
+  externalDrop,
+  externalRename,
+  externalTemplate,
+  renameStatement,
+  template,
+} from "./explorer/sql-templates";
+import { RemoteDatabase, type Profile } from "./database/remote";
+import type { Catalog } from "./database/external-catalog";
+import {
+  engineLabels,
+  explainPrefix,
+  formatterLanguage,
+  onlyReads,
+  preview,
+  splitStatements,
+  statementAt,
+  tableName,
+  type Engine,
+} from "./database/dialects";
+import { ReferencePanel } from "./documentation/ReferencePanel";
+import { findReference, type Reference } from "./documentation/reference";
 import { Performance } from "./Performance";
 import { Integrations } from "./Integrations";
 import { PWA } from "./PWA";
@@ -16,14 +43,25 @@ import { Spreadsheet } from "./Spreadsheet";
 import { Settings, defaults } from "./Settings";
 import { Snippets } from "./Snippets";
 import { Study } from "./Study";
-import { qualified, type DbObject, type Relation } from "./database/catalog";
-import { risky, hint } from "./diagnostics";
+import {
+  qualified,
+  type DbFunction,
+  type DbObject,
+  type Relation,
+} from "./database/catalog";
+import { risky, readOnly } from "./diagnostics";
 import { useDialogKeys } from "./useDialogKeys";
 import { ImportData } from "./ImportData";
 import { Diagram } from "./Diagram";
 import { Practice } from "./Practice";
 import { Designer } from "./Designer";
-import React, { useState, useEffect, useRef, useMemo } from "react";
+import React, {
+  useState,
+  useEffect,
+  useRef,
+  useMemo,
+  useCallback,
+} from "react";
 import { createRoot } from "react-dom/client";
 import {
   Database,
@@ -31,6 +69,7 @@ import {
   Play,
   Plus,
   BookOpen,
+  LibraryBig,
   History,
   Settings2,
   Columns3,
@@ -47,7 +86,7 @@ import {
 } from "lucide-react";
 import { format } from "sql-formatter";
 import { DatabaseAdapter } from "./database/adapter";
-import { type Column, type Output, quote } from "./database/catalog";
+import { type Column, type Output, csv, quote } from "./database/catalog";
 import { seeds, demo } from "./database/seeds";
 import { ColumnIcon, shortType } from "./ColumnIcon";
 import { Editor, type EditorAPI, mark } from "./Editor";
@@ -68,13 +107,30 @@ function App() {
   const runVersion = useRef(0),
     checkpoint = useRef<Blob | null>(null);
   const [canInterrupt, setCanInterrupt] = useState(false);
+  // A read-only query needs no checkpoint: the stored database is unchanged.
+  const reading = useRef(false);
   async function interrupt() {
-    const backup = checkpoint.current;
+    if (remote.current) {
+      if (
+        confirm(
+          "Pedir ao servidor que interrompa a consulta? No SQLite, a transação aberta também é desfeita.",
+        )
+      )
+        // The running query answers with the cancellation error.
+        await remote.current
+          .cancel()
+          .catch((e) => notify("Falha ao interromper: " + e.message));
+      return;
+    }
+    const quick = reading.current,
+      backup = checkpoint.current;
     if (
-      !backup ||
+      (!backup && !quick) ||
       !adapter.current ||
       !confirm(
-        "Interromper e restaurar o ponto seguro anterior? As alterações desta execução e da transação aberta serão descartadas.",
+        quick
+          ? "Interromper a consulta e reabrir o banco? Tabelas temporárias e configurações da sessão serão descartadas."
+          : "Interromper e restaurar o ponto seguro anterior? As alterações desta execução e da transação aberta serão descartadas.",
       )
     )
       return;
@@ -83,12 +139,15 @@ function App() {
     setReady(false);
     setBusy(true);
     try {
-      await adapter.current.restoreCheckpoint(backup);
+      if (quick) await adapter.current.reopen();
+      else await adapter.current.restoreCheckpoint(backup!);
       tx(false);
       await refresh();
       setResults([]);
       setError(
-        "Execução interrompida. Banco restaurado para o ponto seguro anterior.",
+        quick
+          ? "Execução interrompida. Banco reaberto com os dados já gravados."
+          : "Execução interrompida. Banco restaurado para o ponto seguro anterior.",
       );
       setReady(true);
     } catch (e) {
@@ -115,9 +174,14 @@ function App() {
     tab = tabs.find((x) => x.id === active) ?? tabs[0];
   const editor = useRef<EditorAPI | null>(null),
     adapter = useRef<DatabaseAdapter | null>(null),
+    /** Set while an external connection replaces the project database. */
+    remote = useRef<RemoteDatabase | null>(null),
+    [external, setExternal] = useState<Profile | null>(null),
+    [profiles, setProfiles] = useState<Profile[]>([]),
     [cols, setCols] = useState<Column[]>([]),
     [results, setResults] = useState<Output[]>([]),
     [error, setError] = useState(""),
+    [failure, setFailure] = useState<Failure | null>(null),
     [ready, setReady] = useState(false),
     [busy, setBusy] = useState(false),
     [ms, setMs] = useState(0),
@@ -152,10 +216,26 @@ function App() {
     ),
     [target, setTarget] = useState(""),
     [objects, setObjects] = useState<DbObject[]>([]),
+    [functions, setFunctions] = useState<DbFunction[]>([]),
+    [docs, setDocs] = useState(() => read(key + "docs", false)),
+    [topic, setTopic] = useState<Reference>(),
+    [context, setContext] = useState<{ x: number; y: number; id: string }>(),
     [transaction, tx] = useState(false),
     [notice, notify] = useState(""),
     [hidden, hide] = useState(false),
     [elapsed, tick] = useState(0);
+  const engine: Engine = (external && remote.current?.engine) || "postgresql",
+    postgres = engine === "postgresql",
+    title = external?.name ?? project.name;
+  const closeContext = useCallback(() => setContext(undefined), []);
+  const names = useMemo(
+    () => ({
+      tables: cols.map((c) => c.table_name),
+      columns: cols.map((c) => c.column_name),
+    }),
+    [cols],
+  );
+  const signature = useRef<string>(undefined);
   const [height, resize] = useState(42);
   const resultsKey = useMemo(() => crypto.randomUUID(), [results]);
   const [sheet, setSheet] = useState("");
@@ -272,7 +352,7 @@ function App() {
       ) {
         e.preventDefault();
         e.stopPropagation();
-        act(() => replace(format(tab.sql, { language: "postgresql" })));
+        act(formatScript);
       }
     }
     window.addEventListener("keydown", hot, true);
@@ -290,6 +370,7 @@ function App() {
         [key + "safe"]: safe,
         [key + "snippets"]: snippets,
         [key + "prefs"]: prefs,
+        [key + "docs"]: docs,
       }))
         saveLocal(k, JSON.stringify(v));
     } catch {
@@ -297,14 +378,96 @@ function App() {
         "Sem espaço para salvar scripts e preferências. Exporte seus arquivos.",
       );
     }
-  }, [tabs, active, hist, font, theme, snippets, prefs, safe, ready]);
+  }, [tabs, active, hist, font, theme, snippets, prefs, safe, docs, ready]);
+  function show(catalog: Catalog) {
+    setObjects(catalog.objects);
+    setCols(catalog.columns);
+    setRelation(catalog.relations);
+    setFunctions(catalog.functions);
+    signature.current = undefined;
+    if (catalog.warning) notify(catalog.warning);
+  }
   const refresh = async () => {
+    if (remote.current) return show(await remote.current.catalog());
     if (await adapter.current!.call("state")) return;
-    setObjects(await adapter.current!.call("objects"));
+    const found = await adapter.current!.call<DbObject[]>("objects");
+    setObjects(found);
     const c = await adapter.current!.call<Column[]>("catalog");
     setCols(c.filter((x) => x.table_schema !== "studio_meta"));
     setRelation(await adapter.current!.call("relations"));
+    // Built-in functions never change, so reload only after user changes.
+    const routines = JSON.stringify(
+      found
+        .filter((o) => ["Funções", "Procedures"].includes(o.kind))
+        .map((o) => [o.schema, o.name, o.definition]),
+    );
+    if (routines !== signature.current) {
+      setFunctions(await adapter.current!.call("functions"));
+      signature.current = routines;
+    }
   };
+  /** Moves the whole IDE to an external connection, or back to the project. */
+  async function activate(profile: Profile | null) {
+    if (!ready || lock.current) return;
+    if (transaction) {
+      setTool("");
+      setError("Confirme ou desfaça a transação aberta antes de trocar de banco.");
+      setPanel("Resultados");
+      return;
+    }
+    if (!leaveSheet()) return;
+    lock.current = true;
+    const before = remote.current;
+    setBusy(true);
+    setTool("");
+    setError("");
+    notify("");
+    setPanel("Resultados");
+    try {
+      const next = profile && new RemoteDatabase(profile);
+      let open = false;
+      if (next) {
+        open = await next.state();
+        const catalog = await next.catalog().catch((e) => {
+          // A failed transaction rejects every query until it is undone.
+          if (open)
+            return { columns: [], relations: [], objects: [], functions: [] };
+          throw e;
+        });
+        show(catalog);
+        if (open)
+          notify("Esta conexão tem uma transação aberta. Confirme ou desfaça.");
+      }
+      remote.current = next;
+      if (!next) await refresh();
+      setExternal(profile);
+      setContext(undefined);
+      setResults([]);
+      mark(editor.current);
+      tx(open);
+    } catch (e) {
+      remote.current = before;
+      setError("Falha ao abrir a conexão: " + (e as Error).message);
+    } finally {
+      setBusy(false);
+      lock.current = false;
+    }
+  }
+  function pick(id: string) {
+    const profile = profiles.find((p) => "ext:" + p.id === id);
+    if (profile) void activate(profile);
+    else if (external && id === project.id) void activate(null);
+    else switchTo(id);
+  }
+  /** Reads a script with the parser of the active dialect. */
+  async function countStatements(sql: string) {
+    if (!postgres) return splitStatements(sql, engine).length;
+    const { statements } = await import("./statements");
+    return (await statements(sql)).length;
+  }
+  function formatScript() {
+    replace(format(tab.sql, { language: formatterLanguage[engine] }));
+  }
   useEffect(() => {
     const d = new DatabaseAdapter();
     adapter.current = d;
@@ -336,10 +499,14 @@ function App() {
     if (!ed || !model || !pos) return;
     if (!ed.getSelection()?.isEmpty()) return run(false);
     try {
-      const { currentStatement } = await import("./statements");
+      const { currentStatement } = await import("./statements"),
+        sql = model.getValue(),
+        offset = model.getOffsetAt(pos);
       await run(
         true,
-        await currentStatement(model.getValue(), model.getOffsetAt(pos)),
+        postgres
+          ? await currentStatement(sql, offset)
+          : statementAt(sql, offset, engine),
       );
     } catch (e) {
       setError(String(e));
@@ -364,7 +531,8 @@ function App() {
     setTabs(rest);
     setActive(rest[rest.length - 1].id);
   }
-  async function run(all: boolean, custom?: string) {
+  /** `confirmed` is for commands the user has just approved or clicked. */
+  async function run(all: boolean, custom?: string, confirmed = false) {
     if (sheet && !leaveSheet()) return;
     if (!ready || lock.current) return;
     const ed = editor.current,
@@ -375,7 +543,35 @@ function App() {
         ? ed!.getModel()!.getValueInRange(selection)
         : (ed?.getValue() ?? tab.sql));
     if (!sql.trim()) return;
-    if (safe) {
+    const outside = remote.current;
+    let analyzed = false;
+    try {
+      const routines = new Set(
+        objects.filter((o) => o.kind === "Funções").map((o) => o.name),
+      );
+      if (outside && outside.engine !== "postgresql")
+        analyzed = onlyReads(sql, outside.engine, routines);
+      else {
+        const { statements } = await import("./statements");
+        analyzed = readOnly(await statements(sql), routines);
+      }
+    } catch {
+      /* Invalid syntax is reported by the engine */
+    }
+    if (outside) {
+      if (
+        !analyzed &&
+        !confirmed &&
+        !confirm(
+          "Executar em " +
+            outside.profile.name +
+            " (" +
+            engineLabels[outside.engine] +
+            ")? O comando pode alterar dados, e conexões externas não têm ponto seguro para restaurar.",
+        )
+      )
+        return;
+    } else if (safe) {
       let warning = false;
       try {
         const { statements } = await import("./statements");
@@ -390,8 +586,9 @@ function App() {
         )
       )
         return;
-      if (lock.current) return;
     }
+    // Another run may have started while this script was being analyzed.
+    if (lock.current) return;
     const version = ++runVersion.current;
     lock.current = true;
     tick(0);
@@ -405,22 +602,26 @@ function App() {
     const start = performance.now();
     const sourceModel = ed?.getModel(),
       sourceVersion = sourceModel?.getVersionId();
+    reading.current = analyzed && !transaction;
     let status = "OK",
       message = "",
       count = 0;
     try {
       const d = adapter.current!;
-      if (!transaction)
+      if (!outside && !transaction)
         await d.call(
           "exec",
           "SET statement_timeout = " + Math.round(prefs.timeout * 1000),
         );
-      if (!transaction) {
-        checkpoint.current = await d.call<Blob>("backup");
-      }
+      if (!outside && !transaction)
+        checkpoint.current = analyzed ? null : await d.call<Blob>("backup");
       if (version !== runVersion.current) return;
-      setCanInterrupt(!!checkpoint.current);
-      const out = await d.call("run", sql);
+      setCanInterrupt(
+        !!outside || reading.current || !!checkpoint.current,
+      );
+      const out = outside
+        ? { notices: [], ...(await outside.run(sql)) }
+        : await d.call("run", sql);
       if (version !== runVersion.current) return;
       tx(out.transaction);
       setResults(out.results);
@@ -429,7 +630,7 @@ function App() {
         (n: number, r: Output) => n + (r.rows.length || r.affectedRows || 0),
         0,
       );
-      if (!out.transaction)
+      if (!out.transaction && !analyzed)
         await refresh().catch((e) =>
           notify("Falha ao atualizar catálogo: " + e),
         );
@@ -437,9 +638,15 @@ function App() {
       if (version !== runVersion.current) return;
       status = e.code ?? "Erro";
       message = e.message;
-      tx(await adapter.current!.call("state").catch(() => transaction));
+      // An unreachable service has already dropped its transaction.
+      tx(
+        outside
+          ? await outside.state().catch(() => false)
+          : await adapter.current!.call("state").catch(() => transaction),
+      );
       setResults([]);
-      let location = "";
+      let location = "",
+        at: { lineNumber: number; column: number } | undefined;
       if (
         sourceModel &&
         !sourceModel.isDisposed() &&
@@ -458,13 +665,22 @@ function App() {
               .slice(0, Number(e.position) - 1)
               .join("").length;
           const p = sourceModel.getPositionAt(offset);
+          at = p;
           location = "Linha " + p.lineNumber + ", coluna " + p.column;
           if (ed?.getModel() === sourceModel) mark(ed, offset + 1, e.message);
         }
       }
-      setError(
-        [e.code, location, e.message, hint[e.code]].filter(Boolean).join(" · "),
-      );
+      const text = [e.code, location, e.message].filter(Boolean).join(" · ");
+      setError(text);
+      setFailure({
+        text,
+        message: e.message,
+        code: e.code,
+        detail: e.detail,
+        hint: e.hint,
+        line: at?.lineNumber,
+        column: at?.column,
+      });
     } finally {
       if (version !== runVersion.current) return;
       setCanInterrupt(false);
@@ -479,6 +695,7 @@ function App() {
             time: new Date().toLocaleString("pt-BR"),
             ms: n,
             status,
+            origin: outside?.profile.name,
           },
           ...h.filter((x) => x.star),
           ...h.filter((x) => !x.star).slice(0, 99),
@@ -507,6 +724,13 @@ function App() {
   }
   function switchTo(id: string) {
     if (!leaveSheet()) return;
+    if (external && transaction) {
+      // Reloading would leave it open in the server.
+      setTool("");
+      setError("Confirme ou desfaça a transação aberta antes de trocar de banco.");
+      setPanel("Resultados");
+      return;
+    }
     if (
       transaction &&
       !confirm("Trocar de projeto desfaz a transação aberta. Continuar?")
@@ -517,7 +741,7 @@ function App() {
       .catch(() => undefined)
       .finally(() => location.reload());
   }
-  function show(t: string) {
+  function toggle(t: string) {
     setTool(tool === t ? "" : t);
   }
   const tables = Array.from(
@@ -544,6 +768,227 @@ function App() {
       setError(String(e));
     }
   }
+  function lookup(word: string) {
+    setTopic(findReference(word));
+    setDocs(true);
+  }
+  function openRows(own: Column[]) {
+    void run(true, preview(engine, own[0], prefs.limit));
+  }
+  function externalActions(id: string, own: Column[]): MenuItem[][] {
+    const { table_name: table, kind } = own[0],
+      isTable = kind === "r";
+    const script = (
+      type: "SELECT" | "INSERT" | "UPDATE" | "DELETE",
+    ): MenuItem => ({
+      label: "Gerar " + type,
+      run: () =>
+        add(
+          engine === "postgresql"
+            ? template(type, own)
+            : externalTemplate(type, own, engine),
+          type.toLowerCase() + "_" + table + ".sql",
+        ),
+    });
+    return [
+      [
+        { label: "Abrir dados", run: () => openRows(own) },
+        {
+          label: "Visualizar relacionamentos",
+          run: () => {
+            hide(false);
+            setPanel("Relações");
+          },
+        },
+      ],
+      [
+        script("SELECT"),
+        ...(isTable ? [script("INSERT"), script("UPDATE"), script("DELETE")] : []),
+        ...(isTable && remote.current?.describesTables
+          ? [
+              {
+                label: "Gerar definição da tabela",
+                run: () =>
+                  void remote
+                    .current!.definition(own)
+                    .then((sql) => add(sql, "ddl_" + table + ".sql"))
+                    .catch((e) => {
+                      setError(String(e));
+                      setPanel("Resultados");
+                    }),
+              },
+            ]
+          : []),
+      ],
+      [
+        ...(isTable && postgres
+          ? [
+              {
+                label: "Alterar estrutura",
+                run: () => {
+                  setTarget(id);
+                  setTool("Alterar tabela");
+                },
+              },
+            ]
+          : []),
+        ...(externalRename(own, table, engine)
+          ? [
+              {
+                label: "Renomear",
+                run: () => {
+                  const name = prompt("Novo nome", table)?.trim();
+                  if (name && name !== table)
+                    void run(true, externalRename(own, name, engine));
+                },
+              },
+            ]
+          : []),
+        { label: "Exportar dados em CSV", run: () => void exportTable(id) },
+      ],
+      [
+        {
+          label: "Excluir",
+          danger: true,
+          run: () => {
+            if (
+              confirm(
+                "Excluir " +
+                  id +
+                  " e todos os seus dados em " +
+                  title +
+                  " (" +
+                  engineLabels[engine] +
+                  ")? A exclusão acontece no servidor e a IDE não guarda cópia.",
+              )
+            )
+              void run(true, externalDrop(own, engine), true);
+          },
+        },
+      ],
+    ];
+  }
+  function tableActions(id: string): MenuItem[][] {
+    const own = cols.filter((c) => qualified(c) === id);
+    if (!own.length) return [];
+    if (external) return externalActions(id, own);
+    const { table_schema: schema, table_name: table, kind } = own[0],
+      isTable = kind === "r",
+      script = (type: Parameters<typeof template>[0]): MenuItem => ({
+        label: type === "DDL" ? "Gerar definição da tabela" : "Gerar " + type,
+        run: () => add(template(type, own), type.toLowerCase() + "_" + table + ".sql"),
+      });
+    return [
+      [
+        { label: "Abrir dados", run: () => selectSheet(schema, table) },
+        {
+          label: "Visualizar estrutura",
+          run: () => handleTable(schema, table),
+        },
+        {
+          label: "Visualizar relacionamentos",
+          run: () => {
+            if (!leaveSheet()) return;
+            hide(false);
+            setPanel("Relações");
+          },
+        },
+      ],
+      [
+        script("SELECT"),
+        ...(isTable
+          ? [script("INSERT"), script("UPDATE"), script("DELETE"), script("DDL")]
+          : []),
+      ],
+      [
+        ...(isTable
+          ? [
+              {
+                label: "Alterar estrutura",
+                run: () => {
+                  setTarget(id);
+                  setTool("Alterar tabela");
+                },
+              },
+            ]
+          : []),
+        {
+          label: "Renomear",
+          run: () => {
+            const name = prompt("Novo nome", table)?.trim();
+            if (name && name !== table)
+              void run(true, renameStatement(own, name));
+          },
+        },
+        { label: "Exportar dados em CSV", run: () => void exportTable(id) },
+      ],
+      [
+        {
+          label: "Excluir",
+          danger: true,
+          run: () => {
+            // Safe mode asks for its own confirmation.
+            if (
+              safe ||
+              confirm(
+                "Excluir " +
+                  id +
+                  " e todos os seus dados? Fora de uma transação, isso não pode ser desfeito. Para guardar uma cópia, use antes Arquivo → Backup do banco.",
+              )
+            )
+              void run(true, dropStatement(own));
+          },
+        },
+      ],
+    ];
+  }
+  async function exportTable(id: string) {
+    try {
+      const own = cols.find((c) => qualified(c) === id)!,
+        data = remote.current
+          ? (
+              await remote.current.run(
+                "SELECT * FROM " + tableName(engine, own) + ";",
+              )
+            ).results[0]
+          : await adapter.current!.call<Output>("query", {
+              sql: "SELECT * FROM " + id,
+              params: [],
+            });
+      download(own.table_name + ".csv", csv(data));
+    } catch (e) {
+      setError(String(e));
+      setPanel("Resultados");
+    }
+  }
+  /** Entries that work on the project database or need its dialect. */
+  const unavailable = new Set(
+    external
+      ? [
+          "Importar dados",
+          "Backup do banco",
+          "Propriedades do banco",
+          "Analisar desempenho",
+          ...(postgres
+            ? []
+            : [
+                "Criar schema",
+                "Alterar tabela",
+                "Criar tabela",
+                "Construtor de consulta",
+                "Validar sintaxe",
+              ]),
+          ...(engine === "sqlserver"
+            ? [
+                "Iniciar transação",
+                "Confirmar transação",
+                "Desfazer transação",
+                "Plano de execução",
+              ]
+            : []),
+        ]
+      : [],
+  );
   const menu: Record<string, [string, () => void][]> = {
     Arquivo: [
       [
@@ -603,7 +1048,7 @@ function App() {
       ]),
       [
         "Formatar SQL",
-        () => replace(format(tab.sql, { language: "postgresql" })),
+        formatScript,
       ],
       ["Buscar", () => editor.current?.trigger("menu", "actions.find", null)],
       ["Desfazer", () => editor.current?.trigger("menu", "undo", null)],
@@ -611,6 +1056,14 @@ function App() {
     ],
     Banco: [
       ["Conexões e IA", () => setTool("Conexões e IA")],
+      ...(external
+        ? [
+            ["Voltar ao banco do projeto", () => void activate(null)] as [
+              string,
+              () => void,
+            ],
+          ]
+        : []),
       [
         "Criar schema",
         () => {
@@ -626,6 +1079,7 @@ function App() {
         },
       ],
       ["Criar tabela", () => setTool("Criar tabela")],
+      ["Propriedades do banco", () => setTool("Propriedades do banco")],
       ["Construtor de consulta", () => setTool("Construtor de consulta")],
       [
         "Novo banco de treinamento",
@@ -664,9 +1118,9 @@ function App() {
           }
         },
       ],
-      ["Iniciar transação", () => void run(true, "BEGIN")],
-      ["Confirmar transação", () => void run(true, "COMMIT")],
-      ["Desfazer transação", () => void run(true, "ROLLBACK")],
+      ["Iniciar transação", () => void run(true, "BEGIN", true)],
+      ["Confirmar transação", () => void run(true, "COMMIT", true)],
+      ["Desfazer transação", () => void run(true, "ROLLBACK", true)],
       ["Analisar desempenho", () => setTool("Desempenho")],
       ["Executar instrução atual", () => void current()],
       ["Executar seleção ou script", () => void run(false)],
@@ -676,12 +1130,11 @@ function App() {
         () =>
           void (async () => {
             try {
-              const { statements } = await import("./statements");
-              if ((await statements(tab.sql)).length !== 1)
+              if ((await countStatements(tab.sql)) !== 1)
                 throw Error(
                   "Selecione um script com uma única instrução para EXPLAIN.",
                 );
-              await run(true, "EXPLAIN " + tab.sql);
+              await run(true, explainPrefix[engine] + tab.sql);
             } catch (e) {
               setError(String(e));
               setPanel("Resultados");
@@ -698,6 +1151,7 @@ function App() {
           setPanel(label);
         },
       ]),
+      ["Documentação", () => setDocs(!docs)],
       ["Modo de estudo", () => setTool("Estudo")],
       ["Alternar explorador", () => setExplore(!explore)],
       ["Preferências", () => setTool("Preferências")],
@@ -711,7 +1165,19 @@ function App() {
     ],
     Ajuda: [
       ["Exercícios", () => setTool("Exercícios")],
-      ["Referência SQL", () => setTool("Estudo")],
+      ["Referência SQL", () => lookup("")],
+      ["Tutoriais", () => setTool("Estudo")],
+      ["Atalhos de teclado", () => setTool("Atalhos de teclado")],
+      [
+        "Documentação do PostgreSQL",
+        () =>
+          void window.open(
+            "https://www.postgresql.org/docs/current/",
+            "_blank",
+            "noopener",
+          ),
+      ],
+      ["Sobre o SQL Studio", () => setTool("Sobre o SQL Studio")],
     ],
   };
   return (
@@ -737,10 +1203,10 @@ function App() {
         >
           {Object.entries(menu).map(([k, v]) => (
             <div key={k}>
-              <button onClick={() => show(k)}>{k}</button>
+              <button onClick={() => toggle(k)}>{k}</button>
               {tool === k && (
                 <section className="menu">
-                  {v.map(([s, fn]) => (
+                  {v.filter(([s]) => !unavailable.has(s)).map(([s, fn]) => (
                     <button key={s} onClick={() => act(fn)}>
                       {s}
                     </button>
@@ -752,7 +1218,7 @@ function App() {
         </nav>
         <div className="grow" />
         <span className="local">
-          <i /> Ambiente local
+          <i /> {external ? "Conexão externa" : "Ambiente local"}
         </span>
       </header>
       <div className="body">
@@ -761,6 +1227,7 @@ function App() {
             [FolderTree, "Explorador"],
             [History, "Histórico"],
             [Workflow, "Relações"],
+            [LibraryBig, "Documentação"],
             [BookOpen, "Estudo"],
             [Settings2, "Preferências"],
           ].map(([Icon, label]: any) => (
@@ -768,13 +1235,21 @@ function App() {
               key={label}
               title={label}
               aria-label={label}
-              aria-pressed={label === "Explorador" ? explore : undefined}
+              aria-pressed={
+                label === "Explorador"
+                  ? explore
+                  : label === "Documentação"
+                    ? docs
+                    : undefined
+              }
               onClick={() =>
                 label === "Explorador"
                   ? setExplore(!explore)
-                  : ["Histórico", "Relações"].includes(label)
+                  : label === "Documentação"
+                    ? setDocs(!docs)
+                    : ["Histórico", "Relações"].includes(label)
                     ? (hide(false), setPanel(label))
-                    : show(label)
+                    : toggle(label)
               }
             >
               <Icon size={19} />
@@ -800,14 +1275,24 @@ function App() {
               <Database size={17} />
               <select
                 aria-label="Banco ativo"
-                value={project.id}
-                onChange={(e) => switchTo(e.target.value)}
+                value={external ? "ext:" + external.id : project.id}
+                disabled={busy}
+                onChange={(e) => pick(e.target.value)}
               >
                 {projects.map((p) => (
                   <option key={p.id} value={p.id}>
                     {p.name}
                   </option>
                 ))}
+                {profiles.length > 0 && (
+                  <optgroup label="Conexões externas">
+                    {profiles.map((p) => (
+                      <option key={p.id} value={"ext:" + p.id}>
+                        {p.name}
+                      </option>
+                    ))}
+                  </optgroup>
+                )}
               </select>
             </label>
             <label className="search">
@@ -842,9 +1327,13 @@ function App() {
                           <summary
                             className={sheet === id ? "selected-table" : ""}
                             title={
-                              (view ? "View " : "Tabela ") +
+                              (columns[0].kind === "m"
+                                ? "View materializada "
+                                : view
+                                  ? "View "
+                                  : "Tabela ") +
                               n +
-                              " · clique para abrir os dados"
+                              " · clique para abrir os dados, botão direito para mais ações"
                             }
                             onClick={(e) => {
                               if ((e.target as Element).closest(".twist"))
@@ -856,11 +1345,12 @@ function App() {
                                 )
                               )
                                 e.preventDefault();
-                              selectSheet(s, n);
+                              if (external) openRows(columns);
+                              else selectSheet(s, n);
                             }}
                             onContextMenu={(e) => {
                               e.preventDefault();
-                              handleTable(s, n);
+                              setContext({ x: e.clientX, y: e.clientY, id });
                             }}
                           >
                             <ChevronRight size={14} className="twist" />
@@ -872,21 +1362,27 @@ function App() {
                               aria-label="Abrir SELECT"
                               title="Abrir SELECT no editor"
                               onClick={() =>
-                                add("SELECT * FROM " + id + " LIMIT 100;")
+                                add(
+                                  external
+                                    ? preview(engine, columns[0])
+                                    : "SELECT * FROM " + id + " LIMIT 100;",
+                                )
                               }
                             >
                               <Terminal size={13} />
                               SELECT
                             </button>
-                            <button
-                              aria-label="Dados e estrutura"
-                              title="Dados e estrutura em formulário"
-                              onClick={() => handleTable(s, n)}
-                            >
-                              <Rows3 size={13} />
-                              Estrutura
-                            </button>
-                            {!view && (
+                            {!external && (
+                              <button
+                                aria-label="Dados e estrutura"
+                                title="Dados e estrutura em formulário"
+                                onClick={() => handleTable(s, n)}
+                              >
+                                <Rows3 size={13} />
+                                Estrutura
+                              </button>
+                            )}
+                            {!view && postgres && (
                               <button
                                 aria-label="Alterar tabela"
                                 title="Alterar tabela"
@@ -913,6 +1409,11 @@ function App() {
                               </li>
                             ))}
                           </ul>
+                          <TableObjects
+                            columns={columns}
+                            objects={objects}
+                            open={add}
+                          />
                         </details>
                       );
                     })}
@@ -922,10 +1423,12 @@ function App() {
               {ready && !tables.length && (
                 <p className="tree-empty">
                   Este banco ainda não tem tabelas.
-                  <button onClick={() => setTool("Criar tabela")}>
-                    <Plus size={13} />
-                    Criar a primeira
-                  </button>
+                  {postgres && (
+                    <button onClick={() => setTool("Criar tabela")}>
+                      <Plus size={13} />
+                      Criar a primeira
+                    </button>
+                  )}
                 </p>
               )}
               {filter && !tables.some((t) => matches(t[1])) && (
@@ -964,20 +1467,22 @@ function App() {
                   </details>
                 );
               })}
-              {projects.length > 1 && (
+              {(external || projects.length > 1) && (
                 <details className="tree-group">
-                  <summary data-count={projects.length - 1}>
+                  <summary
+                    data-count={projects.length - (external ? 0 : 1)}
+                  >
                     <ChevronRight size={14} className="twist" />
                     <span>Outros bancos</span>
                   </summary>
                   {projects
-                    .filter((p) => p.id !== project.id)
+                    .filter((p) => external || p.id !== project.id)
                     .map((p) => (
                       <button
                         key={p.id}
                         className="tree-leaf"
                         title={"Trocar para " + p.name}
-                        onClick={() => switchTo(p.id)}
+                        onClick={() => pick(p.id)}
                       >
                         <Database size={13} />
                         <span>{p.name}</span>
@@ -989,13 +1494,16 @@ function App() {
             <div className="engine">
               <Database size={16} />
               <div>
-                PostgreSQL<small>PGlite · IndexedDB</small>
+                {engineLabels[engine]}
+                <small>
+                  {external ? "Serviço local · 127.0.0.1" : "PGlite · IndexedDB"}
+                </small>
               </div>
             </div>
           </aside>
         )}
         <article>
-          {sheetCols.length > 0 && adapter.current && (
+          {!external && sheetCols.length > 0 && adapter.current && (
             <Spreadsheet
               key={sheet}
               cols={sheetCols}
@@ -1019,7 +1527,7 @@ function App() {
             style={sheetCols.length ? { display: "none" } : undefined}
           >
             <div className="crumb">
-              Workspace <span>/</span> {project.name} <span>/</span>{" "}
+              Workspace <span>/</span> {title} <span>/</span>{" "}
               <b>Editor SQL</b>
             </div>
             <div className="tabs">
@@ -1055,7 +1563,7 @@ function App() {
                   disabled={!canInterrupt}
                   onClick={() => void interrupt()}
                 >
-                  Interromper e recuperar
+                  {external ? "Interromper" : "Interromper e recuperar"}
                 </button>
               )}
               {error.startsWith("Falha ao recuperar") && checkpoint.current && (
@@ -1072,11 +1580,7 @@ function App() {
               </kbd>
               <div className="divider" />
               <button
-                onClick={() =>
-                  act(() =>
-                    replace(format(tab.sql, { language: "postgresql" })),
-                  )
-                }
+                onClick={() => act(formatScript)}
               >
                 Formatar
               </button>
@@ -1087,26 +1591,28 @@ function App() {
                   <b className="tx">Transação aberta</b>
                   <button
                     disabled={busy}
-                    onClick={() => void run(true, "COMMIT")}
+                    onClick={() => void run(true, "COMMIT", true)}
                   >
                     Confirmar
                   </button>
                   <button
                     disabled={busy}
-                    onClick={() => void run(true, "ROLLBACK")}
+                    onClick={() => void run(true, "ROLLBACK", true)}
                   >
                     Desfazer transação
                   </button>
                 </>
               ) : (
-                <button
-                  disabled={!ready || busy}
-                  onClick={() => void run(true, "BEGIN")}
-                >
-                  BEGIN
-                </button>
+                engine !== "sqlserver" && (
+                  <button
+                    disabled={!ready || busy}
+                    onClick={() => void run(true, "BEGIN", true)}
+                  >
+                    BEGIN
+                  </button>
+                )
               )}
-              <small>PostgreSQL</small>
+              <small>{engineLabels[engine]}</small>
             </div>
             <Editor
               prefix={key}
@@ -1116,6 +1622,9 @@ function App() {
               columns={cols}
               relations={relation}
               objects={objects}
+              functions={functions}
+              reference={lookup}
+              engine={engine}
               custom={snippets}
               prefs={prefs}
               theme={theme}
@@ -1182,6 +1691,14 @@ function App() {
                     outputs={results}
                     ms={ms}
                     error={error}
+                    failure={failure}
+                    names={names}
+                    locate={(lineNumber, column) => {
+                      const ed = editor.current;
+                      ed?.setPosition({ lineNumber, column });
+                      ed?.revealLineInCenter(lineNumber);
+                      ed?.focus();
+                    }}
                     limit={prefs.limit}
                   />
                 </>
@@ -1194,16 +1711,37 @@ function App() {
                 />
               ) : (
                 <Diagram
+                  key={external?.id ?? ""}
+                  generate={postgres}
                   cols={cols}
                   relations={relation}
-                  prefix={key}
+                  objects={objects}
+                  prefix={key + (external ? "ext." + external.id + "." : "")}
                   open={add}
                 />
               )}
             </section>
           </div>
         </article>
+        {docs && (
+          <ReferencePanel
+            item={topic}
+            select={setTopic}
+            open={add}
+            close={() => setDocs(false)}
+          />
+        )}
       </div>
+      {context && (
+        <TableMenu
+          x={context.x}
+          y={context.y}
+          zoom={prefs.zoom / 100}
+          title={cols.find((c) => qualified(c) === context.id)?.table_name ?? ""}
+          groups={tableActions(context.id)}
+          close={closeContext}
+        />
+      )}
       <footer>
         <PWA />
         <Terminal size={13} />
@@ -1219,7 +1757,7 @@ function App() {
         <button onClick={() => hide(!hidden)}>
           {hidden ? "Mostrar resultados" : "Recolher resultados"}
         </button>
-        {project.name} · PostgreSQL <span>UTF-8</span>
+        {title} · {engineLabels[engine]} <span>UTF-8</span>
       </footer>
       {[
         "Projetos",
@@ -1235,6 +1773,9 @@ function App() {
         "Exercícios",
         "Criar tabela",
         "Construtor de consulta",
+        "Atalhos de teclado",
+        "Propriedades do banco",
+        "Sobre o SQL Studio",
       ].includes(tool) && (
         <div className="overlay">
           <section
@@ -1256,8 +1797,25 @@ function App() {
                   : "Novo banco de treinamento"
                 : tool}
             </h2>
-            {tool === "Conexões e IA" ? (
-              <Integrations sql={tab.sql} open={add} />
+            {tool === "Atalhos de teclado" ? (
+              <Shortcuts prefs={prefs} edit={() => setTool("Preferências")} />
+            ) : tool === "Sobre o SQL Studio" ? (
+              <About />
+            ) : tool === "Propriedades do banco" && adapter.current ? (
+              <Properties
+                db={adapter.current}
+                name={project.name}
+                cols={cols}
+                objects={objects}
+              />
+            ) : tool === "Conexões e IA" ? (
+              <Integrations
+                sql={tab.sql}
+                open={add}
+                profiles={profiles}
+                found={setProfiles}
+                activate={(profile) => void activate(profile)}
+              />
             ) : tool === "Snippets" ? (
               <Snippets
                 custom={snippets}

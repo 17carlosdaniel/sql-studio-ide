@@ -1,3 +1,4 @@
+import { ErrorPanel, type Failure } from "./ErrorPanel";
 import { VirtualRows } from "./VirtualRows";
 import { compareCells } from "./result-utils";
 import { useState, useMemo } from "react";
@@ -39,19 +40,28 @@ export function Results({
   ms,
   error,
   limit = 1000,
+  failure,
+  names = { tables: [], columns: [] },
+  locate = () => undefined,
 }: {
   outputs: Output[];
   ms: number;
   error: string;
   limit?: number;
+  failure?: Failure | null;
+  names?: { tables: string[]; columns: string[] };
+  locate?: (line: number, column: number) => void;
 }) {
   const [i, I] = useState(0),
     r = outputs[Math.min(i, outputs.length - 1)];
   if (error)
     return (
-      <pre className="error" role="alert">
-        {error}
-      </pre>
+      <ErrorPanel
+        error={error}
+        failure={failure}
+        names={names}
+        locate={locate}
+      />
     );
   if (!r)
     return (
@@ -330,8 +340,11 @@ function Grid({ r, limit }: { r: Output; limit: number }) {
                         {r.fields[i].name}{" "}
                         {sort === i ? (desc ? "↓" : "↑") : ""}
                         <small>
+                          {/* External engines other than PostgreSQL send no type. */}
                           {types[r.fields[i].dataTypeID] ??
-                            "OID " + r.fields[i].dataTypeID}
+                            (r.fields[i].dataTypeID
+                              ? "OID " + r.fields[i].dataTypeID
+                              : "")}
                         </small>
                       </button>
                     </th>

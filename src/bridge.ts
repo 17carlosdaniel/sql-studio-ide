@@ -9,16 +9,18 @@ export async function bridge(path: string, init: RequestInit = {}) {
     headers: { ...init.headers, Authorization: "Bearer " + token },
   });
   if (!response.ok) {
-    let message = "Serviço local retornou HTTP " + response.status;
+    let message = "Serviço local retornou HTTP " + response.status,
+      details = {};
     try {
-      const error = await response.json();
-      message = error.error ?? message;
+      const { error, code, position, detail, hint } = await response.json();
+      message = error ?? message;
+      details = { code, position, detail, hint };
     } catch {}
-    throw Error(message);
+    throw Object.assign(new Error(message), details);
   }
   return response;
 }
-export async function bridgeJSON(path: string, body?: unknown) {
+export async function bridgeJSON(path: string, body?: unknown): Promise<any> {
   const response = await bridge(
     path,
     body === undefined

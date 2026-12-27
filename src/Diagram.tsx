@@ -14,20 +14,27 @@ import {
   quote,
   ddl,
   type Column,
+  type DbObject,
   type Relation,
 } from "./database/catalog";
+import { associative, layout, structureScript } from "./diagram-model";
 import { read } from "./Workspace";
 import { download } from "./Results";
 export function Diagram({
   cols,
   relations,
+  objects,
   prefix,
   open,
+  generate = true,
 }: {
   cols: Column[];
   relations: Relation[];
+  objects: DbObject[];
   prefix: string;
   open: (s: string) => void;
+  /** The generated SQL is PostgreSQL. Other engines only see the diagram. */
+  generate?: boolean;
 }) {
   const tables = [...new Set(cols.map(qualified))],
     storage = prefix + "layout",
@@ -39,15 +46,30 @@ export function Diagram({
     instance = useRef<{ fitView: () => unknown } | null>(null);
   const nodes = useMemo(() => {
     const saved = read<Record<string, { x: number; y: number }>>(storage, {});
-    return [...new Set(cols.map(qualified))].map((id, i) => ({
+    const places = layout(cols, relations),
+      bridges = associative(cols, relations);
+    return [...new Set(cols.map(qualified))].map((id) => ({
       id,
-      position: saved[id] ?? { x: (i % 3) * 400, y: Math.floor(i / 3) * 240 },
+      position: saved[id] ?? places[id],
       targetPosition: Position.Left,
       sourcePosition: Position.Right,
       data: {
         label: (
           <div>
-            <strong>{id}</strong>
+            <strong>
+              {/* The public schema is implied. */}
+              {cols
+                .filter((c) => qualified(c) === id)
+                .slice(0, 1)
+                .map((c) =>
+                  ["public", "main", "dbo"].includes(c.table_schema)
+                    ? c.table_name
+                    : c.table_schema + "." + c.table_name,
+                )}
+            </strong>
+            {bridges.has(id) && (
+              <div className="bridge">N:N · {bridges.get(id)!.join(" ↔ ")}</div>
+            )}
             {cols
               .filter((c) => qualified(c) === id)
               .map((c) => (
@@ -69,7 +91,7 @@ export function Diagram({
         textAlign: "left" as const,
       },
     }));
-  }, [cols]);
+  }, [cols, relations]);
   const [live, setNodes, onNodesChange] = useNodesState(nodes);
   useEffect(() => setNodes(nodes), [nodes]);
   const edges = relations.map((r, i) => ({
@@ -79,6 +101,8 @@ export function Diagram({
     label: (r.single ? "1:1" : "N:1") + " · " + r.src.join(", "),
     ariaLabel: r.regra,
     style: { stroke: "#a18cda" },
+    labelStyle: { fill: "var(--text)" },
+    labelBgStyle: { fill: "var(--panel)" },
   }));
   function options() {
     return cols.map((c, i) => (
@@ -93,12 +117,8 @@ export function Diagram({
         <button
           onClick={() => {
             removeLocal(storage);
-            setNodes(
-              nodes.map((n, i) => ({
-                ...n,
-                position: { x: (i % 3) * 400, y: Math.floor(i / 3) * 240 },
-              })),
-            );
+            const places = layout(cols, relations);
+            setNodes(nodes.map((n) => ({ ...n, position: places[n.id] })));
             requestAnimationFrame(() => void instance.current?.fitView());
           }}
         >
@@ -123,6 +143,14 @@ export function Diagram({
           }}
         >
           PNG ↓
+        </button>
+        {generate && (
+          <>
+        <button
+          disabled={!cols.some((c) => c.kind === "r")}
+          onClick={() => open(structureScript(cols, relations, objects))}
+        >
+          SQL da estrutura
         </button>
         <select
           aria-label="Chave estrangeira"
@@ -170,6 +198,8 @@ export function Diagram({
               SQL da tabela
             </button>
           )}
+          </>
+        )}
         {error}
       </div>
       <div style={{ minHeight: 165, flex: 1 }} ref={ref}>
@@ -188,7 +218,27 @@ export function Diagram({
             )
           }
           fitView
-          nodesConnectable={false}
+          nodesConnectable={generate}
+          onConnect={({ source, target }) => {
+            // Suggests the referenced key and a column named after it.
+            const key = cols.findIndex((c) => qualified(c) === target && c.pk),
+              name = cols.find((c) => qualified(c) === target)?.table_name;
+            const column = cols.findIndex(
+              (c) =>
+                qualified(c) === source &&
+                !!name &&
+                new RegExp("^" + name.slice(0, 4), "i").test(c.column_name),
+            );
+            T(key < 0 ? "" : String(key));
+            F(column < 0 ? "" : String(column));
+            E(
+              key < 0
+                ? "A tabela de destino não possui chave primária."
+                : column < 0
+                  ? "Escolha a coluna de origem e gere o vínculo."
+                  : "Confira as colunas e gere o vínculo.",
+            );
+          }}
         >
           <Background />
           <Controls showInteractive={false} />

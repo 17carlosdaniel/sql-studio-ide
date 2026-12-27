@@ -60,8 +60,7 @@ export class DatabaseAdapter {
     }
     return this.send(action, data);
   }
-  async restoreCheckpoint(backup: Blob) {
-    if (!this.project) throw Error("Banco sem projeto persistente.");
+  private restart() {
     this.worker.terminate();
     for (const request of this.requests.values())
       request.reject(
@@ -72,6 +71,16 @@ export class DatabaseAdapter {
       );
     this.requests.clear();
     this.spawn();
+  }
+  /** Stops a read-only query. The persisted database is opened again as is. */
+  async reopen() {
+    if (!this.project) throw Error("Banco sem projeto persistente.");
+    this.restart();
+    await this.call("open", this.project);
+  }
+  async restoreCheckpoint(backup: Blob) {
+    if (!this.project) throw Error("Banco sem projeto persistente.");
+    this.restart();
     const physical = this.project.id + "-recovery-" + crypto.randomUUID();
     try {
       await this.send("open", {

@@ -10,6 +10,7 @@
 | Rascunho da planilha | Revisar edições antes de gravar | Memória da interface, sem envio a serviços externos | Até salvar, descartar ou fechar a tela; registros confirmados seguem o armazenamento do banco do projeto |
 | Banco SQLite opcional | Consultas no serviço local | training.sqlite no diretório SQL_STUDIO_DATA | Até exclusão pelo usuário |
 | Perfis e credenciais de conexão | Acesso aos bancos escolhidos | Arquivo de configuração do serviço, fora do frontend | Até remoção ou troca pelo usuário |
+| Estrutura e resultados de bancos externos | Explorador, autocompletar e resultados | Memória da interface, recebidos pelo serviço local. O histórico guarda o comando e o nome da conexão | Até trocar de banco ou fechar a tela |
 | Pergunta enviada à IA | Explicação e apoio educacional | Provedor configurado, após autorização explícita | Conforme configuração do provedor |
 | Projeto sincronizado | Transferência e recuperação em outro dispositivo | ZIP no diretório do serviço | Até exclusão pelo usuário |
 | Ponto seguro e diretórios de recuperação | Interrupção de consulta e restauração | Snapshot em memória e diretórios IndexedDB do projeto | Snapshot até próxima execução ou fechamento, diretórios até exclusão do projeto |

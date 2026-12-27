@@ -2,17 +2,21 @@ import { useState } from "react";
 import { bridgeJSON, setBridgeToken } from "./bridge";
 import { Results } from "./Results";
 import type { Output } from "./database/catalog";
+import type { Profile } from "./database/remote";
 export function Integrations({
   sql,
   open,
+  profiles,
+  found: P,
+  activate,
 }: {
   sql: string;
   open: (s: string) => void;
+  profiles: Profile[];
+  found: (list: Profile[]) => void;
+  activate: (profile: Profile) => void;
 }) {
   const [token, T] = useState(""),
-    [profiles, P] = useState<{ id: string; name: string; engine: string }[]>(
-      [],
-    ),
     [id, I] = useState("sqlite-local"),
     [query, Q] = useState("SELECT sqlite_version() AS version;"),
     [results, R] = useState<Output[]>([]),
@@ -83,9 +87,19 @@ export function Integrations({
               ))}
             </select>
           </label>
+          <button
+            className="primary"
+            disabled={busy}
+            onClick={() => {
+              const profile = profiles.find((p) => p.id === id);
+              if (profile) activate(profile);
+            }}
+          >
+            Usar no explorador e no editor
+          </button>
           <p>
-            Use a sintaxe do mecanismo selecionado. Os comandos são enviados à
-            conexão escolhida.
+            Ou execute aqui um comando avulso, na sintaxe do mecanismo
+            selecionado. Ele é enviado à conexão escolhida.
           </p>
           <textarea
             aria-label="SQL da conexão"
@@ -94,7 +108,6 @@ export function Integrations({
           />
           <button onClick={() => Q(sql)}>Copiar script ativo</button>
           <button
-            className="primary"
             disabled={busy || !query.trim()}
             onClick={() => {
               if (

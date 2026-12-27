@@ -16,6 +16,8 @@ export type Entry = {
   count?: number;
   folder?: string;
   star?: boolean;
+  /** Name of the external connection. Absent for the project database. */
+  origin?: string;
 };
 export function read<T>(k: string, def: T): T {
   try {
@@ -72,6 +74,7 @@ export function Workspace({
     "theme",
     "font",
     "safe",
+    "docs",
   ];
   function snapshot() {
     const viewKeys = Object.keys(localStorage)
@@ -332,7 +335,7 @@ export function Log({
   const filtered = entries.filter(
     (h) =>
       (!star || h.star) &&
-      [h.sql, h.status, h.folder, h.message]
+      [h.sql, h.status, h.folder, h.message, h.origin]
         .join(" ")
         .toLowerCase()
         .includes(text.toLowerCase()),
@@ -381,6 +384,7 @@ export function Log({
             <small>
               {h.time} · {h.ms.toFixed(0)} ms · {h.message || h.status} ·{" "}
               {h.count ?? "–"} linhas
+              {h.origin && " · " + h.origin}
             </small>
             <button
               aria-label="Favoritar"

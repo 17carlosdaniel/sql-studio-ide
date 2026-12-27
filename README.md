@@ -20,12 +20,15 @@ Acesse http://127.0.0.1:4173/. Para desenvolvimento use `npm run dev`. O [guia d
 
 ## Funcionalidades
 
-- Editor SQL com Monaco: abas, autocompletar baseado no catálogo, aliases, sugestões JOIN, snippets editáveis, formatação e diagnósticos SQLSTATE.
-- Explorador de tabelas, colunas, views, índices, sequências, funções, triggers, procedures e tipos.
+- Editor SQL com Monaco: abas, autocompletar baseado no catálogo, aliases, sugestões JOIN, snippets editáveis e formatação. As funções sugeridas e seus parâmetros vêm do `pg_proc` do banco ativo.
+- Sintaxe verificada ao digitar, sem executar o script. Tabelas, colunas e aliases reconhecidos no catálogo recebem cores próprias.
+- Diagnóstico de erros com a mensagem original, SQLSTATE, linha e coluna, explicação em português, causas, correções e nomes parecidos existentes no banco.
+- Referência SQL em painel lateral: sintaxe, parâmetros, exemplos executáveis em banco isolado, erros comuns e diferenças entre dialetos.
+- Explorador de tabelas, colunas, views, índices, sequências, funções, triggers, procedures e tipos. O botão direito em uma tabela gera SQL, renomeia, exporta e exclui.
 - Edição visual de registros em tabelas com chave primária usando parâmetros SQL.
 - Planilha de dados: células editáveis, colagem TSV, alterações pendentes, ações em várias linhas, busca, ordenação, paginação, estrutura da tabela e CSV.
 - Criação e alteração visual de tabelas com prévia de SQL.
-- ERD interativo com React Flow: movimentação, zoom, cardinalidade, exportação PNG.
+- ERD interativo com React Flow: disposição automática por dependência, cardinalidade obtida das restrições (incluindo N:N), exportação PNG e SQL da estrutura completa.
 - Query Builder para tabelas, projeções, filtros, JOINs, agrupamentos, ordenação e limites.
 - Grade de resultados com ordenação, filtros, paginação, seleção, cópia, visualização de registros e gráfico de barras.
 - EXPLAIN e EXPLAIN ANALYZE com árvore de operações, custos, linhas estimadas e reais.
@@ -41,7 +44,26 @@ Acesse http://127.0.0.1:4173/. Para desenvolvimento use `npm run dev`. O [guia d
 
 ## Serviço opcional
 
-O serviço local (`npm run bridge`) permite conexões a bancos reais (PostgreSQL, MySQL, MariaDB, SQL Server), SQLite local persistente e integração de IA por provedor configurável. Acessível em **Banco > Conexões e IA**. Requer configuração em `server/config.local.json` (veja `server/config.example.json`).
+O serviço local (`npm run bridge`) permite conexões a bancos reais (PostgreSQL, MySQL, MariaDB, SQL Server), SQLite local persistente e integração de IA por provedor configurável. Acessível em **Banco > Conexões e IA**.
+
+O SQLite local não exige configuração. Para os outros bancos, copie `server/config.example.json` para `server/config.local.json`, preencha as conexões e inicie o serviço apontando para o arquivo:
+
+```powershell
+$env:SQL_STUDIO_CONFIG = "server/config.local.json"
+npm run bridge
+```
+
+O token exibido no terminal autoriza a sessão. Depois de conectar, **Usar no explorador e no editor** coloca a IDE na conexão escolhida, que também passa a aparecer no seletor de banco:
+
+- Explorador com tabelas, colunas, chaves, índices, rotinas e triggers lidos do servidor, e diagrama de relacionamentos.
+- Execução, instrução no cursor, formatação, autocompletar e geração de SQL no dialeto do banco.
+- Todo comando que não seja reconhecido como consulta pede confirmação com o nome da conexão. Não há ponto seguro para restaurar.
+- Transações com confirmar e desfazer em SQLite, PostgreSQL, MySQL e MariaDB. No SQL Server, escreva a transação inteira no mesmo script.
+- Consultas são limitadas a 30 segundos e podem ser interrompidas.
+
+Planilha editável, importação, backup e análise de desempenho continuam exclusivos dos bancos do projeto. Criação e alteração visual de tabelas e verificação de sintaxe ao digitar também funcionam em PostgreSQL externo.
+
+SQLite e o driver de PostgreSQL são cobertos por testes automáticos, este último contra o PGlite. MySQL, MariaDB e SQL Server ainda não foram validados em servidores reais: `node --test tests/external.test.mjs` verifica as conexões do arquivo indicado em `SQL_STUDIO_CONFIG`.
 
 As dependências de banco (`pg`, `mysql2`, `mssql`) são opcionais e só necessárias para o serviço.
 
@@ -60,10 +82,11 @@ A compilação desktop usa Tauri. Os scripts estão em `scripts/desktop-build.ps
 | Ctrl/Cmd + F / H | Buscar / substituir |
 | Alt + Shift + F | Formatar SQL |
 | F1 ou Ctrl/Cmd + Shift + P | Paleta de comandos |
+| Shift + F1 | Consultar a palavra do cursor na referência |
 
 ## Arquitetura
 
-React 19 e TypeScript 5.8 compõem a interface. Monaco mantém modelos por aba. O adaptador envia mensagens ao worker, que serializa as operações. PGlite usa exec para scripts e query para consultas parametrizadas. Um parser PostgreSQL local (`libpg-query`) identifica instruções pela posição em bytes. React Flow representa os relacionamentos do catálogo.
+React 19 e TypeScript 5.8 compõem a interface. Monaco mantém modelos por aba. O adaptador envia mensagens ao worker, que serializa as operações. Antes de cada execução que pode alterar dados, o app guarda um ponto seguro usado pela interrupção; consultas somente de leitura dispensam essa cópia. PGlite usa exec para scripts e query para consultas parametrizadas. Um parser PostgreSQL local (`libpg-query`) identifica instruções pela posição em bytes. React Flow representa os relacionamentos do catálogo.
 
 Bancos usam IndexedDB. Preferências, scripts, histórico e posições do editor usam IndexedDB com cache imediato em localStorage. Web Locks evita alterações simultâneas do mesmo banco por múltiplas janelas.
 
@@ -71,6 +94,7 @@ Bancos usam IndexedDB. Preferências, scripts, histórico e posições do editor
 
 ```powershell
 npm test
+npm run test:bridge
 npm run lint
 npm run build
 ```
@@ -79,7 +103,7 @@ Com Chrome instalado: `npx playwright test` após o build.
 
 ## Limites
 
-PGlite oferece uma conexão por instância e um subconjunto das extensões de um servidor PostgreSQL completo. As abas compartilham uma transação. Resultados são materializados em memória. A edição visual exige tabela com chave primária. Limpar os dados do site remove o ambiente local.
+PGlite oferece uma conexão por instância e um subconjunto das extensões de um servidor PostgreSQL completo. As abas compartilham uma transação. Resultados são materializados em memória. O mecanismo não cancela uma consulta em andamento: a interrupção reinicia o worker e reabre o banco. O SQL da estrutura cobre schemas, tipos, tabelas e índices, sem views, funções e triggers. A edição visual exige tabela com chave primária. Limpar os dados do site remove o ambiente local.
 
 ## Privacidade
 

@@ -20,7 +20,7 @@ export function sqliteWorkerConnection(path, timeout = 30000) {
   worker.on("exit", (code) =>
     fail(
       new Error(
-        "SQLite encerrou. Reinicie o serviço para abrir a conexão. Código " +
+        "SQLite encerrou. A próxima consulta reabre a conexão. Código " +
           code,
       ),
     ),
@@ -46,7 +46,7 @@ export function sqliteWorkerConnection(path, timeout = 30000) {
   function request(data) {
     if (closed)
       return Promise.reject(
-        new Error("SQLite indisponível. Reinicie o serviço."),
+        new Error("SQLite indisponível. Tente novamente."),
       );
     const id = ++sequence;
     return new Promise((resolve, reject) => {
@@ -66,6 +66,20 @@ export function sqliteWorkerConnection(path, timeout = 30000) {
   }
   return {
     engine: "SQLite",
+    get closed() {
+      return closed;
+    },
+    transaction: () => request({ transaction: true }),
+    /** SQLite has no remote cancel: ending the process rolls the file back. */
+    cancel: async () => {
+      if (!pending.size) return;
+      fail(
+        new Error(
+          "Consulta interrompida. A transação aberta foi desfeita e a conexão será reaberta.",
+        ),
+      );
+      await stop();
+    },
     execute: (sql, params = []) => request({ sql, params }),
     close: async () => {
       try {

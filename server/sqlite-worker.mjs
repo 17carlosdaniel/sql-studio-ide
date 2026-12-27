@@ -7,6 +7,10 @@ process.on("message", async (message) => {
       process.send({ id: message.id, value: true });
       return;
     }
+    if (message.transaction) {
+      process.send({ id: message.id, value: database.transaction() });
+      return;
+    }
     process.send({
       id: message.id,
       value: await database.execute(message.sql, message.params),
